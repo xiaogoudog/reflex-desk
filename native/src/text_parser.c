@@ -56,7 +56,7 @@ static size_t encode_utf8(uint32_t cp, char *out, size_t avail) {
     return 0;
 }
 
-/* Equivalent to server/sources.mjs plain(s) */
+/* Strip markup, decode entities and normalize whitespace in financial documents. */
 size_t reflex_html_plain(const char *src, char *dst, size_t dst_size) {
     if (!dst || dst_size == 0) return 0;
     dst[0] = '\0';
@@ -134,7 +134,7 @@ size_t reflex_html_plain(const char *src, char *dst, size_t dst_size) {
                         cp = strtoul(ent + 1, &endptr, 10);
                     }
                     if (endptr == semi) {
-                        if (cp == 0xA0 || isspace((int)cp)) {
+                        if (cp == 0xA0 || (cp < 128 && isspace((unsigned char)cp))) {
                             if (!prev_space && w + 1 < dst_size) {
                                 dst[w++] = ' ';
                                 prev_space = true;
@@ -150,13 +150,14 @@ size_t reflex_html_plain(const char *src, char *dst, size_t dst_size) {
                 }
             }
         }
-        /* Collapse whitespace */
-        if (isspace((unsigned char)*p)) {
+        /* SEC exhibits may contain literal UTF-8 nonbreaking spaces as well as entities. */
+        bool nbsp = (unsigned char)p[0] == 0xc2 && (unsigned char)p[1] == 0xa0;
+        if (nbsp || isspace((unsigned char)*p)) {
             if (!prev_space && w + 1 < dst_size) {
                 dst[w++] = ' ';
                 prev_space = true;
             }
-            p++;
+            p += nbsp ? 2 : 1;
             continue;
         }
         dst[w++] = *p++;
@@ -631,6 +632,15 @@ static void push_cloud_point(reflex_cloud_point_t **arr, size_t *count, const ch
     (*count)++;
 }
 
+/* The table is a private writable copy. Bound the visible text after stripping tags. */
+static void table_cell_text(char *table, const char *start, const char *end, char *text, size_t capacity) {
+    size_t stop = (size_t)(end - table);
+    char saved = table[stop];
+    table[stop] = '\0';
+    reflex_html_plain(start, text, capacity);
+    table[stop] = saved;
+}
+
 bool reflex_parse_cloud_html(
     const char *html,
     const char *symbol,
@@ -677,12 +687,8 @@ bool reflex_parse_cloud_html(
                     if (!gt || gt >= r_end) break;
                     const char *c_end = strcasestr_local(gt + 1, cp[2] == 'd' || cp[2] == 'D' ? "</td>" : "</th>");
                     if (!c_end || c_end > r_end) break;
-                    size_t clen = (size_t)(c_end - (gt + 1));
-                    char raw[128], clean[128];
-                    if (clen >= sizeof(raw)) clen = sizeof(raw) - 1;
-                    memcpy(raw, gt + 1, clen);
-                    raw[clen] = '\0';
-                    reflex_html_plain(raw, clean, sizeof(clean));
+                    char clean[128];
+                    table_cell_text(tbl, gt + 1, c_end, clean, sizeof(clean));
                     if (strlen(clean) == 4 && clean[0] == '2' && clean[1] == '0' &&
                         isdigit((unsigned char)clean[2]) && isdigit((unsigned char)clean[3]) &&
                         row_years < 4) {
@@ -716,12 +722,8 @@ bool reflex_parse_cloud_html(
                         if (!gt || gt >= r_end) break;
                         const char *c_end = strcasestr_local(gt + 1, cp[2] == 'd' || cp[2] == 'D' ? "</td>" : "</th>");
                         if (!c_end || c_end > r_end) break;
-                        size_t clen = (size_t)(c_end - (gt + 1));
-                        char raw[256], clean[128];
-                        if (clen >= sizeof(raw)) clen = sizeof(raw) - 1;
-                        memcpy(raw, gt + 1, clen);
-                        raw[clen] = '\0';
-                        reflex_html_plain(raw, clean, sizeof(clean));
+                        char clean[128];
+                        table_cell_text(tbl, gt + 1, c_end, clean, sizeof(clean));
                         if (clean[0]) {
                             memcpy(cells[ccount], clean, sizeof(cells[ccount]));
                             ccount++;

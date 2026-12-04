@@ -1,6 +1,6 @@
 CC      ?= gcc
 CFLAGS  ?= -std=c11 -O2 -Wall -Wextra -Werror -fPIC -Iinclude
-LDFLAGS ?= -lm
+LDLIBS  += -lm
 
 BUILD_DIR := build
 CORE_SRCS := src/date_util.c src/sha256.c src/text_parser.c src/metrics.c src/edgar.c src/risk_model.c src/archive.c
@@ -25,13 +25,13 @@ $(STATIC_LIB): $(CORE_OBJS)
 	ar rcs $@ $^
 
 $(SHARED_LIB): $(CORE_OBJS)
-	$(CC) -shared $^ -o $@ $(LDFLAGS)
+	$(CC) -shared $^ -o $@ $(LDFLAGS) $(LDLIBS)
 
 $(CLI_BIN): src/cli_main.c $(STATIC_LIB)
-	$(CC) $(CFLAGS) src/cli_main.c $(STATIC_LIB) -o $@ $(LDFLAGS)
+	$(CC) $(CFLAGS) src/cli_main.c $(STATIC_LIB) -o $@ $(LDFLAGS) $(LDLIBS)
 
 $(TEST_BIN): tests/test_reflex_core.c $(STATIC_LIB)
-	$(CC) $(CFLAGS) tests/test_reflex_core.c $(STATIC_LIB) -o $@ $(LDFLAGS)
+	$(CC) $(CFLAGS) tests/test_reflex_core.c $(STATIC_LIB) -o $@ $(LDFLAGS) $(LDLIBS)
 
 test: $(TEST_BIN) $(CLI_BIN)
 	./$(TEST_BIN)

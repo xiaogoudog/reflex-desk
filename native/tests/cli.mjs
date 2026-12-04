@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url";
 import { dirname, resolve } from "node:path";
 
 const here = dirname(fileURLToPath(import.meta.url));
-const CLI_PATH = resolve(here, "../native/build/reflex_core_cli");
+const CLI_PATH = resolve(here, "../build/reflex_core_cli");
 
 export function hasNativeCore() {
   return existsSync(CLI_PATH);

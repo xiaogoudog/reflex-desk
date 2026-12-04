@@ -43,3 +43,11 @@ yarn-error.log*
 
 # OS metadata
 .DS_Store
+
+# Native service outputs and local archive
+/build/
+/native/build/
+*.sqlite3
+*.sqlite3-*
+__pycache__/
+*.pyc

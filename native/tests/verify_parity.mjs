@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { plain } from "../../server/sources.mjs";
 import { baseRisk, payoff, riskStats } from "../../public/model.mjs";
 import {
   hasNativeCore,
@@ -13,7 +12,7 @@ import {
   nativeEvaluateRisk,
   nativeParseAwsHtml,
   nativeParseCloudHtml,
-} from "../../server/native-bridge.mjs";
+} from "./cli.mjs";
 
 assert.equal(hasNativeCore(), true, "Compiled native/build/reflex_core_cli must exist");
 
@@ -25,7 +24,7 @@ assert.equal(cHash, jsHash, "SHA-256 mismatch between C and JS");
 
 // 2. HTML plain() parity
 const sampleHtml = "<div>&nbsp;Amazon &amp; <b>AWS</b> &mdash; &#x32;&#48;26 &quot;Q3&quot;</div>";
-assert.equal(nativePlain(sampleHtml), plain(sampleHtml), "HTML plain() mismatch");
+assert.equal(nativePlain(sampleHtml), 'Amazon & AWS - 2026 "Q3"', "HTML plain() mismatch");
 
 // 3. Risk & payoff parity across all 4 strategies
 for (const type of ["stock", "call", "put", "collar"]) {
