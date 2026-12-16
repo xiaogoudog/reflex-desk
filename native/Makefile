@@ -1,5 +1,5 @@
 CC      ?= gcc
-CFLAGS  ?= -std=c11 -O2 -Wall -Wextra -Werror -fPIC -Iinclude
+CFLAGS  ?= -std=c11 -O2 -Wall -Wextra -Werror
 LDLIBS  += -lm
 
 BUILD_DIR := build
@@ -19,7 +19,7 @@ $(BUILD_DIR):
 	mkdir -p $(BUILD_DIR)
 
 $(BUILD_DIR)/%.o: src/%.c include/reflex_core.h | $(BUILD_DIR)
-	$(CC) $(CFLAGS) -c $< -o $@
+	$(CC) $(CPPFLAGS) -Iinclude $(CFLAGS) -fPIC -c $< -o $@
 
 $(STATIC_LIB): $(CORE_OBJS)
 	ar rcs $@ $^
@@ -28,10 +28,10 @@ $(SHARED_LIB): $(CORE_OBJS)
 	$(CC) -shared $^ -o $@ $(LDFLAGS) $(LDLIBS)
 
 $(CLI_BIN): src/cli_main.c $(STATIC_LIB)
-	$(CC) $(CFLAGS) src/cli_main.c $(STATIC_LIB) -o $@ $(LDFLAGS) $(LDLIBS)
+	$(CC) $(CPPFLAGS) -Iinclude $(CFLAGS) src/cli_main.c $(STATIC_LIB) -o $@ $(LDFLAGS) $(LDLIBS)
 
 $(TEST_BIN): tests/test_reflex_core.c $(STATIC_LIB)
-	$(CC) $(CFLAGS) tests/test_reflex_core.c $(STATIC_LIB) -o $@ $(LDFLAGS) $(LDLIBS)
+	$(CC) $(CPPFLAGS) -Iinclude $(CFLAGS) -UNDEBUG tests/test_reflex_core.c $(STATIC_LIB) -o $@ $(LDFLAGS) $(LDLIBS)
 
 test: $(TEST_BIN) $(CLI_BIN)
 	./$(TEST_BIN)

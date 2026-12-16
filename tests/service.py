@@ -116,7 +116,62 @@ class Service:
         except HTTPError as e:assert e.code==expected,(expected,e.code);return
         raise AssertionError(f"expected HTTP {expected}")
 
+def check_event_pages(service, folder):
+    # Include out-of-order filings and two distinct filings on the same day.
+    dates = [(PAST - timedelta(days=i)).isoformat() for i in range(42)]
+    dates[0], dates[2] = dates[2], dates[0]
+    dates[40] = dates[39]
+    recent = {"form": ["8-K"] * len(dates), "filingDate": dates,
+              "accessionNumber": [f"0000001234-24-{i:06}" for i in range(1, len(dates) + 1)],
+              "primaryDocument": ["report.htm"] * len(dates)}
+    put(folder, "https://data.sec.gov/submissions/CIK0000001234.json",
+        {"name": "TEST", "filings": {"recent": recent}})
+    events = service.call("/api/research/filings?symbol=TEST")["data"]["events"]
+    assert [e["date"] for e in events] == dates
+    path = "/api/archive?type=event&feed=filings%2FTEST"
+    first = service.call(path)
+    assert len(first["rows"]) == 40 and first["next"] == first["rows"][-1]["id"]
+    second = service.call(f"{path}&before={first['next']}")
+    assert second["next"] is None
+    rows = first["rows"] + second["rows"]
+    expected = sorted(((e["date"], e["url"]) for e in events), reverse=True)
+    assert [(r["period"], r["source"]) for r in rows] == expected
+
+def check_curve_snapshot():
+    # Simulate an older database restored alongside a newer verified snapshot.
+    seed = json.loads((ROOT / "server/verified.json").read_bytes())["curve"]
+    def ten_date(data):
+        return next(m["date"] for m in data["metrics"] if m["id"] == "ten")
+    verified = date.fromisoformat(ten_date(seed["data"]))
+    old = (verified - timedelta(days=4)).isoformat()
+    payload = json.dumps({"metrics": [{"id": "ten", "date": old}]})
+    with tempfile.TemporaryDirectory() as path:
+        directory = Path(path)
+        folder = directory / "fixtures"
+        folder.mkdir()
+        service = Service(directory)
+        try:
+            dbpath = directory / "archive.db"
+            now = int(time.time() * 1000)
+            with sqlite3.connect(dbpath) as db:
+                db.execute("INSERT INTO research_feeds(feed_key,payload,checked,success,lease,archive_hash) "
+                           "VALUES ('curve',?,?,?,?,?)", (payload, now, seed["time"] - 1, now + 60000, "old"))
+            busy = service.call("/api/research/curve")
+            assert busy["mode"] == "refreshing" and not busy["archived"]
+            assert busy["successAt"] == seed["time"] and ten_date(busy["data"]) == verified.isoformat()
+            with sqlite3.connect(dbpath) as db:
+                db.execute("UPDATE research_feeds SET lease=0 WHERE feed_key='curve'")
+            result = service.call("/api/research/curve")
+            assert result["mode"] == "snapshot" and result["archived"] and result["changed"] > 0
+            assert result["successAt"] == seed["time"] and ten_date(result["data"]) == verified.isoformat()
+            with sqlite3.connect(dbpath) as db:
+                saved = db.execute("SELECT payload,success FROM research_feeds WHERE feed_key='curve'").fetchone()
+            assert ten_date(json.loads(saved[0])) == verified.isoformat() and saved[1] == seed["time"]
+        finally:
+            service.close()
+
 def run():
+    check_curve_snapshot()
     with tempfile.TemporaryDirectory() as path:
         directory=Path(path); folder=directory/"fixtures";folder.mkdir();fixtures(folder)
         with sqlite3.connect(directory/"archive.db") as db:
@@ -135,6 +190,7 @@ def run():
             assert "TEST" not in service.call("/api/collector",{"action":"watch","active":False,"symbol":"TEST"})["symbols"]
             before=service.call("/api/collector")["stats"]
             assert before["points"]==0
+            check_event_pages(service, folder)
             g="A191RL1Q225SBEA";url=fred_url(g,4)
             periods=[f"{TODAY.year-1}-01-01",f"{TODAY.year-1}-04-01"]
             def data(v):put(folder,url,f"DATE,{g}\n{periods[0]},2\n{periods[1]},{v}\n")
