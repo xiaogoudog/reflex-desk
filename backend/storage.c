@@ -168,6 +168,11 @@ static void numeric_text(double v, char out[96]) {
     if (!strcmp(out, "-0"))
         strcpy(out, "0");
 }
+static int event_order(const void *a, const void *b) {
+    json_t *left = *(json_t *const *)a, *right = *(json_t *const *)b;
+    int order = strcmp(field(left, "date"), field(right, "date"));
+    return order ? order : strcmp(field(left, "url"), field(right, "url"));
+}
 static bool archive_data(sqlite3 *db, const char *feed, json_t *data, Millis seen, int *changed) {
     const char *insert =
         "INSERT INTO research_changes(feed,item,period,label,unit,reading,previous,source,provider,seen) "
@@ -176,6 +181,7 @@ static bool archive_data(sqlite3 *db, const char *feed, json_t *data, Millis see
     const char *update = "INSERT INTO research_readings(feed,item,reading) VALUES(?,?,?) ON "
                          "CONFLICT(feed,item) DO UPDATE SET reading=excluded.reading";
     Writer w = {0};
+    json_t **ordered = NULL;
     bool ok = false;
     if (sqlite3_prepare_v2(db, insert, -1, &w.change, NULL) != SQLITE_OK ||
         sqlite3_prepare_v2(db, update, -1, &w.update, NULL) != SQLITE_OK)
@@ -209,7 +215,18 @@ static bool archive_data(sqlite3 *db, const char *feed, json_t *data, Millis see
                 goto done;
         }
     }
-    EACH(FIELD(data, "events"), i, m) {
+    /* Archive pages read descending IDs. Insert oldest first without changing the feed payload. */
+    json_t *events = FIELD(data, "events");
+    size_t count = json_array_size(events);
+    if (count) {
+        ordered = calloc(count, sizeof *ordered);
+        if (!ordered)
+            goto done;
+        EACH(events, i, m) ordered[i] = m;
+        qsort(ordered, count, sizeof *ordered, event_order);
+    }
+    for (i = 0; i < count; i++) {
+        m = ordered[i];
         const char *url = field(m, "url");
         json_auto_t *id = json_sprintf("event@%s", url);
         if (!write_item(&w, feed, strval(id), field(m, "date"), field(m, "label"), "", field(m, "title"), url,
@@ -219,6 +236,7 @@ static bool archive_data(sqlite3 *db, const char *feed, json_t *data, Millis see
     *changed = w.changed;
     ok = true;
 done:
+    free(ordered);
     sqlite3_finalize(w.change);
     sqlite3_finalize(w.update);
     return ok;
@@ -260,6 +278,14 @@ json_t *research(Desk *app, sqlite3 *db, const char *id, const char *symbol, Err
         success = number(seed, "time");
     int ttl = ttl_seconds(id);
     const char *last_error = field(row, "issue"), *oldhash = field(row, "archive_hash");
+    /* A restored database may predate the verified curve shipped with this build. */
+    json_t *snapshot = FIELD(seed, "data");
+    if (stored && !strcmp(id, "curve") &&
+        strcmp(field(find_metric(stored, "ten"), "date"), field(find_metric(snapshot, "ten"), "date")) < 0) {
+        previous = snapshot;
+        success = number(seed, "time");
+        oldhash = last_error = "";
+    }
     bool archived = *oldhash != 0;
     const char *fallback = !previous                                 ? "unavailable"
                            : seed && success == number(seed, "time") ? "snapshot"
@@ -287,6 +313,7 @@ json_t *research(Desk *app, sqlite3 *db, const char *id, const char *symbol, Err
     Error source_error = {0};
     json_auto_t *fresh = read_source(app, id, symbol, previous, &source_error);
     checked = now_ms();
+    Millis previous_success = success;
     if (fresh)
         success = checked;
     json_t *data = fresh ? fresh : previous;
@@ -309,7 +336,7 @@ json_t *research(Desk *app, sqlite3 *db, const char *id, const char *symbol, Err
         else if (strcmp(field(owner, "token"), token)) {
             sql_do(db, "ROLLBACK", NULL);
             free(serialized);
-            return response(previous, "refreshing", now, number(row, "success"), NULL, ttl, archived, 0);
+            return response(previous, "refreshing", now, previous_success, NULL, ttl, archived, 0);
         }
         if (ok && data && strcmp(digest, oldhash))
             ok = archive_data(db, key, data, success, &changes);
