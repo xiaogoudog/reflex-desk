@@ -53,7 +53,28 @@ export const samples = [
   {id:"sample-qqq",symbol:"QQQ",title:"长端利率回落会带动成长股吗？",claim:"从 2026 年 11 月 24 日至 2027 年 3 月末，十年期美债收益率至少下降 25 个基点，且 QQQ 的含息回报高于 SPY。",consensus:"假定投资者已部分计入利率回落，需要观察相对回报是否仍超出预期。",loop:"长端利率回落可能提高成长股估值。若同时发生盈利预期下修，估值改善可能被抵消。",contrary:"到观察期末，利率回落幅度不足 25 个基点，或 QQQ 的含息回报未超过 SPY。",catalyst:"用美国财政部期限收益率和同口径复权价格核对两项条件。",date:"2027-04-02",prob:50}
 ];
 
-export const strategies = {stock:"仅持正股",call:"正股 + 买入看涨",put:"正股 + 保护性看跌",collar:"领口组合"};
+export const strategies = {
+  stock:"仅持正股",call:"正股 + 买入看涨",put:"正股 + 保护性看跌",coveredCall:"备兑看涨",collar:"领口组合",
+  bullCall:"看涨牛市价差",bearPut:"看跌熊市价差",straddle:"买入跨式",strangle:"买入宽跨式"
+};
+export const optionsOnly = type=>["bullCall","bearPut","straddle","strangle"].includes(type);
+const buyCall={kind:"call",side:1,strike:"callK",premium:"callPremium"};
+const buyPut={kind:"put",side:1,strike:"putK",premium:"putPremium"};
+const sellCall={...buyCall,side:-1};
+const shortLeg={side:-1,strike:"shortK",premium:"shortPremium"};
+export const strategyLegs = {
+  stock:[],call:[buyCall],put:[buyPut],coveredCall:[sellCall],collar:[buyPut,sellCall],
+  bullCall:[buyCall,{...shortLeg,kind:"call"}],bearPut:[buyPut,{...shortLeg,kind:"put"}],
+  straddle:[buyCall,buyPut],strangle:[buyPut,buyCall]
+};
+export const legName = leg=>(leg.side>0?"买入":"卖出")+(leg.kind==="call"?"看涨":"看跌");
+export const bookCases = {
+  coveredCall:{ref:"例 2-4",spot:45,shares:100,callK:50,callPremium:1},
+  bullCall:{ref:"表 7-1",spot:32,shares:0,callK:30,callPremium:3,shortK:35,shortPremium:1},
+  bearPut:{ref:"表 22-1",spot:55,shares:0,putK:60,putPremium:7,shortK:50,shortPremium:2},
+  straddle:{ref:"表 18-1",spot:50,shares:0,callK:50,putK:50,callPremium:3,putPremium:2},
+  strangle:{ref:"表 18-2",spot:47,shares:0,callK:50,putK:45,callPremium:2,putPremium:2}
+};
 export const baseRisk = {symbol:"AMZN",equity:100000,stockBudget:70,spot:200,shares:100,type:"call",contracts:1,callK:210,callPremium:8,putK:185,putPremium:5,move:-20};
 export const makeState = ()=>({version:1,theses:[],logs:[],training:[],updates:[],risk:{...baseRisk}});
 
@@ -88,33 +109,69 @@ const stampOK=s=>textOK(s,40)&&!Number.isNaN(Date.parse(s));
 const symbolOK=s=>typeof s==="string"&&/^[A-Z0-9^][A-Z0-9.^/-]{0,11}$/.test(s);
 export function riskError(r){
   if(!r||!symbolOK(r.symbol)) return "请输入有效的标的代码。";
+  if(typeof r.type!=="string"||(r.bookExample!==undefined&&typeof r.bookExample!=="boolean")||(r.bookExample&&r.symbol!=="XYZ"))return "请检查策略和示例标记。";
   if(!nOK(r.equity,0.01,1e12)||!nOK(r.stockBudget,0,100)) return "请输入正数账户资金，正股预算需在 0% 到 100% 之间。";
   if(!Object.hasOwn(strategies,r.type)||!nOK(r.spot,.01,1e7)||!Number.isInteger(r.shares)||!nOK(r.shares,0,1e9)||!nOK(r.move,-100,500)) return "请检查参考股价、整股数量和情景涨跌幅。";
   if(r.type==="stock"&&r.shares===0) return "仅持正股时，请至少输入 1 股。";
   if(r.type!=="stock"){
     if(!Number.isInteger(r.contracts)||!nOK(r.contracts,1,1e7)) return "期权合约张数须为正整数。";
-    if(["call","collar"].includes(r.type)&&(!nOK(r.callK,.01,1e7)||!nOK(r.callPremium,.01,1e7))) return "请填写看涨期权的行权价和每股权利金。";
-    if(["put","collar"].includes(r.type)&&(!nOK(r.putK,.01,1e7)||!nOK(r.putPremium,.01,1e7))) return "请填写看跌期权的行权价和每股权利金。";
-    if(["put","collar"].includes(r.type)&&r.contracts*100>r.shares) return "每张保护性看跌或领口组合需对应至少 100 股正股。";
+    for(const leg of strategyLegs[r.type]){
+      if(!nOK(r[leg.strike],.01,1e7)||!nOK(r[leg.premium],.01,1e7)) return "请填写"+legName(leg)+"的行权价和每股权利金。";
+    }
+    if(optionsOnly(r.type)&&r.shares!==0) return "纯期权策略的正股数量应为 0。";
+    if(["put","coveredCall","collar"].includes(r.type)&&r.contracts*100>r.shares) return "每张期权需对应至少 100 股正股。";
     if(r.type==="collar"&&r.putK>=r.callK) return "领口组合的看跌行权价应低于看涨行权价。";
+    if(r.type==="straddle"&&r.callK!==r.putK) return "跨式的两腿须使用同一行权价。";
+    if(r.type==="strangle"&&r.putK>=r.callK) return "宽跨式的看跌行权价应低于看涨行权价。";
+    if(r.type==="bullCall"||r.type==="bearPut"){
+      const width=r.type==="bullCall"?r.shortK-r.callK:r.putK-r.shortK;
+      if(width<=0) return r.type==="bullCall"?"卖出看涨行权价应高于买入看涨。":"卖出看跌行权价应低于买入看跌。";
+      const debit=(r.type==="bullCall"?r.callPremium:r.putPremium)-r.shortPremium;
+      if(debit<=0||debit>=width-1e-9) return "请核对报价，净支出应大于 0 且小于两档行权价之差。";
+    }
   }
   if(r.shares*r.spot+optionCost(r)>r.equity+0.00001) return "本次净投入超过演算资金。请调整数量或资金，再按现金账户推演。";
   return "";
 }
 function optionCost(r){
-  const p={stock:0,call:r.callPremium,put:r.putPremium,collar:r.putPremium-r.callPremium}[r.type];
-  return r.type==="stock"?0:p*r.contracts*100;
+  if(r.type==="stock")return 0;
+  return strategyLegs[r.type].reduce((sum,leg)=>sum+leg.side*r[leg.premium],0)*r.contracts*100;
 }
 export function payoff(r,end){
   const stock=r.shares*(end-r.spot);
-  const call=Math.max(end-r.callK,0), put=Math.max(r.putK-end,0);
-  const intrinsic={stock:0,call,put,collar:put-call}[r.type];
+  const intrinsic=strategyLegs[r.type].reduce((sum,leg)=>{
+    const distance=end-r[leg.strike];
+    return sum+leg.side*Math.max(0,leg.kind==="call"?distance:-distance);
+  },0);
   const options=r.type==="stock"?0:intrinsic*r.contracts*100-optionCost(r);
-  return {end,stock,options,total:stock+options,share:(stock+options)/r.equity*100};
+  const total=Math.abs(stock+options)<1e-8?0:stock+options;
+  return {end,stock,options,total,share:total/r.equity*100};
+}
+function expiryProfile(r){
+  const legs=strategyLegs[r.type];
+  const strikes=[...new Set(legs.map(leg=>r[leg.strike]))].sort((left,right)=>left-right);
+  const points=[0,...strikes].map(price=>payoff(r,price));
+  const slope=legs.reduce((sum,leg)=>leg.kind==="call"?sum+leg.side*r.contracts*100:sum,r.shares);
+  const totals=points.map(point=>point.total);
+  const breakEvens=[];
+  for(const [index,left] of points.entries()){
+    const right=points[index+1];
+    if(left.total===0){
+      const flat=right?right.total===0:slope===0;
+      const limit=flat?(right?.end??null):left.end;
+      if(breakEvens.at(-1)?.[1]===left.end)breakEvens.at(-1)[1]=limit;
+      else breakEvens.push([left.end,limit]);
+    }else if(right?left.total*right.total<0:left.total*slope<0){
+      const rate=right?(right.total-left.total)/(right.end-left.end):slope;
+      const price=left.end-left.total/rate;
+      breakEvens.push([price,price]);
+    }
+  }
+  return {strikes,breakEvens,maxLoss:Math.max(0,-Math.min(...totals)),maxProfit:slope>0?null:Math.max(...totals)};
 }
 export function riskStats(r){
   const invested=r.shares*r.spot, premium=optionCost(r);
-  return {invested,premium,cash:r.equity-invested-premium,maxLoss:Math.max(0,-payoff(r,0).total),
+  return {invested,premium,cash:r.equity-invested-premium,...expiryProfile(r),
     equityOver:invested>r.equity*r.stockBudget/100+.00001,optionsOver:Math.max(0,premium)>r.equity*(100-r.stockBudget)/100+.00001};
 }
 export function validObservation(o){

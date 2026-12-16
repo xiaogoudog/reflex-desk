@@ -1,6 +1,7 @@
-import {makeState,validState,validObservation,idFor,samples,series,cleanUrl,people,prompts,localDate,nextPractice,recallSchedule,riskError,payoff,riskStats} from "./model.mjs";
+import {makeState,baseRisk,bookCases,optionsOnly,strategies,validState,validObservation,idFor,samples,series,cleanUrl,people,prompts,localDate,nextPractice,recallSchedule,riskError,payoff,riskStats} from "./model.mjs";
+import {legSummary} from "./risk.mjs";
 import {esc,icon,chartSVG,fmt,sign,usd,pnl,dateText} from "./visuals.mjs";
-import {routes,action,allTheses,currentPrompt,desk,thesisList,listContent,detail,riskView,riskInputs,riskResult,journal,training,dataView} from "./views.mjs";
+import {routes,action,allTheses,currentPrompt,desk,thesisList,listContent,detail,riskView,riskResult,journal,training,dataView} from "./views.mjs";
 import {frame,thesisModal,evidenceModal,reviewModal,answerModal,answerCompare,macroModal,awsModal,observationModal} from "./dialogs.mjs";
 
 import {groups,activeGroup,researchView,researchResults,researchShelf,selectedSymbol,selectSymbol,checkGroup,watchSources,combinedState,evidenceFor,collectRiskEvidence} from "./research.mjs";
@@ -22,6 +23,9 @@ try{
  localStorage.setItem(storeKey+".probe","1");localStorage.removeItem(storeKey+".probe");state=readDisk();
 }catch(e){disk=false;initialWarning="当前浏览器暂时无法保存新记录。请导出备份，以便保留本次会话的研究。";}
 const ui={person:"soros",question:{soros:nextPractice("soros",state.training),stan:nextPractice("stan",state.training)},linkedThesis:"",period:8,metric:"sales",chartIndex:null,thesisFilter:"全部",search:"",logFilter:"全部",riskDraft:{...state.risk},riskDirty:false};
+let beforeExample=null;
+let stockShares=state.risk.shares;
+let quotesByType=new Map();
 function toast(msg){const el=$("toast");el.textContent=msg;el.classList.add("show");clearTimeout(toastTimer);toastTimer=setTimeout(()=>el.classList.remove("show"),3800);}
 async function change(update){
  const apply=()=>{
@@ -72,7 +76,7 @@ function render(){
  navigator.innerHTML=Object.entries(routes).filter(([k])=>k!=="data").map(([k,[name,ic]])=>`<a href="#${k}" class="${current===k?"current":""}" ${current===k?'aria-current="page"':""}>${icon(ic,19)}<span>${name}</span></a>`).join("");
  $("crumb-label").textContent=key==="thesis"?"假设详情":routes[current][0];
  document.title=$("crumb-label").textContent+" · 反身性研究台";
- const views={desk:()=>desk(combinedState(state),ui,researchShelf()),research:()=>researchView(id),archive:()=>monitorView(),theses:()=>thesisList(state,ui),thesis:()=>detail(state,id),risk:()=>riskView(ui.riskDraft,findThesis(ui.linkedThesis)),journal:()=>journal(state,ui),training:()=>training(state,ui),data:()=>dataView(combinedState(state))};
+ const views={desk:()=>desk(combinedState(state),ui,researchShelf()),research:()=>researchView(id),archive:()=>monitorView(),theses:()=>thesisList(state,ui),thesis:()=>detail(state,id),risk:()=>riskView(ui.riskDraft,findThesis(ui.linkedThesis),!!beforeExample),journal:()=>journal(state,ui),training:()=>training(state,ui),data:()=>dataView(combinedState(state))};
  $("content").innerHTML=(initialWarning?`<p class="budget-alert">${esc(initialWarning)}</p>`:"")+views[key]();
  if(key==="desk")mountChart();
  if(key==="archive")archiveStart();
@@ -101,7 +105,39 @@ function readRiskForm(){
  const f=$("risk-form");if(!f)return ui.riskDraft;
  const values={...ui.riskDraft};
  for(const [k,v] of new FormData(f)){values[k]=k==="type"?v:k==="symbol"?v.trim().toUpperCase():v.trim()===""?NaN:Number(v);}
+ if(ui.riskDraft.type==="straddle")values.putK=values.callK;
+ if(values.symbol!=="XYZ")delete values.bookExample;
  return values;
+}
+function restoreRisk(){
+ ui.riskDraft=beforeExample.risk;ui.linkedThesis=beforeExample.linked;
+ stockShares=beforeExample.shares;quotesByType=beforeExample.quotes;ui.riskDirty=true;
+ beforeExample=null;
+}
+function selectStrategy(type){
+ const previous=ui.riskDraft;
+ const current=readRiskForm();
+ if(!optionsOnly(previous.type))stockShares=current.shares;
+ const {symbol,equity,stockBudget,spot,move,contracts}=current;
+ const key=symbol+"-"+type;
+ quotesByType.set(symbol+"-"+previous.type,previous);
+ const next={...current,...quotesByType.get(key),symbol,equity,stockBudget,spot,move,contracts,type};
+ next.shares=optionsOnly(type)?0:stockShares;
+ if(!quotesByType.has(key)){
+   if(type==="straddle")next.putK=next.callK;
+   if(previous.type==="straddle"&&["put","strangle","collar","bearPut"].includes(type)){
+     next.putK=undefined;
+     next.putPremium=undefined;
+   }
+   if(type==="bullCall"||type==="bearPut"){
+     next.shortK=undefined;
+     next.shortPremium=undefined;
+   }
+ }
+ ui.riskDraft=next;
+ ui.riskDirty=true;
+ render();
+ $("risk-form").elements.namedItem("type").focus();
 }
 function refreshRisk(){
  const r=readRiskForm();ui.riskDraft=r;ui.riskDirty=true;
@@ -112,10 +148,10 @@ function refreshRisk(){
 }
 async function saveRisk(log){
  let r=readRiskForm();const err=riskError(r);if(err){toast(err);return;}
- const readings=log?await collectRiskEvidence(r.symbol):[];
+ const readings=log&&!r.bookExample?await collectRiskEvidence(r.symbol):[];
  await change(s=>{
    s.risk={...r};
-   if(log){const scenario=payoff(r,r.spot*(1+r.move/100)),stats=riskStats(r);note(s,"推演",{symbol:r.symbol,id:ui.linkedThesis},"保存到期情景",`标的变动 ${sign(r.move,0)}%，推演盈亏 ${pnl(scenario.total)}，占演算账户 ${sign(scenario.share,2)}%。本组合到期最大亏损 ${usd(stats.maxLoss)}。`,{risk:{...r},research:readings});}
+   if(log){const scenario=payoff(r,r.spot*(1+r.move/100)),stats=riskStats(r);note(s,"推演",{symbol:r.symbol,id:ui.linkedThesis},`${strategies[r.type]} · 到期情景`,`标的变动 ${sign(r.move,0)}%，推演盈亏 ${pnl(scenario.total)}，占演算账户 ${sign(scenario.share,2)}%。本组合到期最大亏损 ${usd(stats.maxLoss)}。`,{risk:{...r},research:readings});}
  });
  ui.riskDraft={...r};ui.riskDirty=false;toast(log?"推演快照已记入日志":"演算参数和资金预算已保存");if(log){ui.logFilter="推演";navigate("journal");}
 }
@@ -164,8 +200,25 @@ async function doAction(act,id){
   case "macro":openModal(macroModal(id,combinedState(state)));break;
   case "aws-table":openModal(awsModal(combinedState(state)));break;
   case "observation":openModal(observationModal(id));break;
-  case "thesis-risk":if(t){ui.linkedThesis=t.id;ui.riskDraft={...ui.riskDraft,symbol:t.symbol};ui.riskDirty=true;navigate("risk");}break;
+  case "thesis-risk":if(t){
+   if(beforeExample)restoreRisk();
+   ui.linkedThesis=t.id;ui.riskDraft={...ui.riskDraft,symbol:t.symbol,bookExample:false};
+   ui.riskDirty=true;navigate("risk");
+  }break;
   case "unlink-thesis":ui.linkedThesis="";render();break;
+  case "risk-example":{
+   const type=id;
+   if(!Object.hasOwn(bookCases,type))break;
+   beforeExample??={risk:readRiskForm(),linked:ui.linkedThesis,shares:stockShares,quotes:quotesByType};
+   const {ref,...example}=bookCases[type];
+   ui.riskDraft={...baseRisk,...example,symbol:"XYZ",type,move:0,bookExample:true};
+   ui.linkedThesis="";ui.riskDirty=true;stockShares=100;quotesByType=new Map();
+   render();toast("已载入《期权投资策略》"+ref+"，尚未保存");break;
+  }
+  case "risk-restore":{
+   if(!beforeExample)break;
+   restoreRisk();render();break;
+  }
   case "risk-save":await saveRisk(false);break;
   case "risk-log":{
     if(savingRisk)return;
@@ -178,7 +231,7 @@ async function doAction(act,id){
   case "risk-snapshot":{
    const l=state.logs.find(l=>l.id===id&&l.risk);if(!l)return;
    const r=l.risk;
-   openModal(frame("当时的仓位推演",`<p class="dialog-intro">${esc(r.symbol)} · ${dateText(l.time)} · 演算账户 ${usd(r.equity)} · 参考股价 ${usd(r.spot)} · 正股 ${r.shares} 股${r.type==="stock"?"":` · 期权 ${r.contracts} 张`}</p><p class="dialog-intro">${["call","collar"].includes(r.type)?`看涨行权价 ${usd(r.callK)}，权利金 ${usd(r.callPremium)} / 股。`:""}${["put","collar"].includes(r.type)?` 看跌行权价 ${usd(r.putK)}，权利金 ${usd(r.putPremium)} / 股。`:""}</p>${riskResult(r)}${l.research?.length?'<h3>当时可见的研究数据</h3><ul class="snapshot-list">'+l.research.map(x=>'<li><b>'+esc(x.name)+" "+esc(x.reading)+'</b><small>'+esc(x.period)+" · "+esc(x.mode)+" · "+external(x.url,"原始来源")+'</small></li>').join("")+'</ul>':""}<div class="modal-actions">${action("close","完成","check","btn primary")}</div>`));break;
+   openModal(frame("当时的仓位推演",`<p class="dialog-intro">${esc(r.symbol)} · ${dateText(l.time)} · 演算账户 ${usd(r.equity)} · 参考股价 ${usd(r.spot)} · 正股 ${r.shares} 股${r.type==="stock"?"":` · 每腿 ${r.contracts} 张`}</p><p class="dialog-intro">${legSummary(r)}</p>${riskResult(r)}${l.research?.length?'<h3>当时可见的研究数据</h3><ul class="snapshot-list">'+l.research.map(x=>'<li><b>'+esc(x.name)+" "+esc(x.reading)+'</b><small>'+esc(x.period)+" · "+esc(x.mode)+" · "+external(x.url,"原始来源")+'</small></li>').join("")+'</ul>':""}<div class="modal-actions">${action("close","完成","check","btn primary")}</div>`));break;
   }
   case "filter-theses":ui.thesisFilter=id;render();break;
   case "filter-logs":ui.logFilter=id;render();break;
@@ -186,7 +239,7 @@ async function doAction(act,id){
   case "confirm-import":{
    const imported=pendingImport;if(!imported)return;
    await change(s=>Object.assign(s,imported));
-   ui.riskDraft={...state.risk};ui.riskDirty=false;closeModal();render();toast("研究记录已恢复");break;
+   beforeExample=null;quotesByType.clear();stockShares=state.risk.shares;ui.riskDraft={...state.risk};ui.riskDirty=false;closeModal();render();toast("研究记录已恢复");break;
   }
  }
 }
@@ -271,11 +324,12 @@ document.addEventListener("click",e=>{
 });
 document.addEventListener("input",e=>{
  if(e.target.id==="thesis-search"){ui.search=e.target.value;$("thesis-rows").innerHTML=listContent(state,ui);}
- if(e.target.closest("#risk-form")&&e.target.name!=="type")refreshRisk();
+ if(e.target.closest("#risk-form")&&e.target.name&&e.target.name!=="type")refreshRisk();
 });
 document.addEventListener("change",e=>{
  if(e.target.id==="import-file"){const file=e.target.files?.[0];e.target.value="";importFile(file).catch(errorMessage);}
- if(e.target.closest("#risk-form")&&e.target.name==="type"){ui.riskDraft=readRiskForm();ui.riskDirty=true;render();$("risk-form").elements.namedItem("type").focus();}
+ if(e.target.id==="risk-example")doAction("risk-example",e.target.value).catch(errorMessage);
+ if(e.target.closest("#risk-form")&&e.target.name==="type")selectStrategy(e.target.value);
 });
 document.addEventListener("submit",async e=>{
  e.preventDefault();const f=e.target;if(!f.dataset.form)return;

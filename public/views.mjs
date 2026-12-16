@@ -1,4 +1,6 @@
-import {SOURCES,people,prompts,series,samples,strategies,riskError,riskStats,payoff,brier,localDate,recallSchedule} from "./model.mjs";
+import {SOURCES,people,prompts,series,samples,brier,localDate,recallSchedule} from "./model.mjs";
+import {riskInputs,riskResult} from "./risk.mjs";
+export {riskInputs,riskResult};
 import {esc,icon,spark,orbit,ticker,fmt,sign,usd,pnl,dateText,external} from "./visuals.mjs";
 
 export const routes={desk:["决策工作台","grid"],research:["实时研究","market"],archive:["采集与归档","history"],theses:["投资假设","layers"],risk:["仓位推演","sliders"],journal:["复盘日志","journal"],training:["思维训练","brain"],data:["数据与备份","data"]};
@@ -99,24 +101,18 @@ export function dataView(state){
  return heading("数据与备份","官方序列自动更新，也可补录带有来源的观察并导出个人研究记录。")+`<section class="card pad"><div class="card-title"><h2>可维护的数据</h2><a class="text-link" href="#research">查看同步状态</a></div>${Object.entries(sourcesByKind).map(([kind,[name,provider,desc,url]])=>{const last=series(kind,state.updates).at(-1);return `<article class="source-row"><div><h3>${name}</h3><p>${desc}</p><small>${esc(last.date)} · ${external(url,provider)}</small></div>${action("observation","补录数据","plus","btn light",kind)}</article>`;}).join("")}</section><section class="card pad section-next"><div class="card-title"><h2>个人数据</h2>${icon("data",19)}</div><p class="muted">投资假设、证据、推演和练习保存在此浏览器。可导出一份 JSON 备份，在其他设备恢复。</p><div class="action-row">${action("export","导出备份","download","btn soft")}<label class="btn light file-label">导入备份<input id="import-file" type="file" accept=".json,application/json"></label></div></section>`;
 }
 
-export function riskInputs(r){
- const formField=(title,key,attrs="min='0' step='any'")=>`<label class="field"><span>${title}</span><input name="${key}" value="${esc(r[key])}" type="number" ${attrs} required></label>`;
- let legs="";
- if(r.type!=="stock"){
-   legs+=formField("期权张数（100 股 / 张）","contracts","min='1' max='10000000' step='1'");
-   if(["call","collar"].includes(r.type))legs+=formField("看涨行权价（USD）","callK","min='.01' step='any'")+formField((r.type==="collar"?"卖出看涨":"买入看涨")+"权利金 / 股","callPremium","min='.01' step='any'");
-   if(["put","collar"].includes(r.type))legs+=formField("看跌行权价（USD）","putK","min='.01' step='any'")+formField("买入看跌权利金 / 股","putPremium","min='.01' step='any'");
- }
- return `<div class="form-grid"><label class="field"><span>标的代码</span><input type="text" name="symbol" maxlength="12" value="${esc(r.symbol)}" required></label>${formField("演算账户总额（USD）","equity","min='.01' step='any'")}<label class="field full-field"><span>目标资金分配 <b id="budget-label" class="field-amount">${r.stockBudget}% 正股 / ${100-r.stockBudget}% 期权</b></span><input type="range" name="stockBudget" min="0" max="100" step="1" value="${r.stockBudget}"></label><label class="field full-field"><span>推演策略</span><select name="type">${Object.entries(strategies).map(([k,v])=>`<option value="${k}" ${r.type===k?"selected":""}>${v}</option>`).join("")}</select></label>${formField("参考股价（USD）","spot","min='.01' step='any'")}${formField("正股数量（股）","shares","min='0' step='1'")}${legs}<label class="field full-field"><span>到期时标的涨跌幅 <b class="field-amount" id="move-label">${sign(r.move,0)}%</b></span><input name="move" type="range" min="-100" max="100" step="1" value="${r.move}"></label></div>`;
-}
-export function riskResult(r){
- const err=riskError(r);
- if(err)return `<div class="card pad"><div class="card-title"><h2>到期情景</h2></div><p class="form-error">${esc(err)}</p></div>`;
- const stats=riskStats(r), chosen=payoff(r,r.spot*(1+r.move/100));
- const scenarios=[...new Set([-20,0,20,r.move])].sort((a,b)=>a-b);
- return `<section class="risk-hero"><div class="risk-hero-head">${tag(r.symbol,"dark-tag")}<span>${strategies[r.type]}</span></div><p>标的${r.move===0?"持平":r.move>0?"上涨":"下跌"} ${Math.abs(r.move)}% 时的组合盈亏</p><strong class="risk-value">${pnl(chosen.total)}</strong><span>占演算账户 ${sign(chosen.share,2)}% · 到期股价 ${usd(chosen.end)}</span></section><section class="card pad section-next"><div class="card-title"><h2>资金与风险</h2>${icon("pie",19)}</div><dl class="readouts"><div><dt>正股投入</dt><dd>${usd(stats.invested)}</dd></div><div><dt>期权净${stats.premium<0?"收入":"支出"}</dt><dd>${usd(Math.abs(stats.premium))}</dd></div><div><dt>剩余现金</dt><dd>${usd(stats.cash)}</dd></div><div><dt>到期最大亏损</dt><dd>${usd(stats.maxLoss)} <small> / ${fmt(stats.maxLoss/r.equity*100,2)}%</small></dd></div></dl>${stats.equityOver||stats.optionsOver?`<p class="budget-alert">${[stats.equityOver?"正股投入":"",stats.optionsOver?"期权净支出":""].filter(Boolean).join("、")}超过当前设定的分项预算。</p>`:""}</section><section class="card pad section-next"><div class="card-title"><h2>情景对照</h2><small>到期盈亏 · USD</small></div><div class="table-wrap"><table class="scenario-table"><thead><tr><th>标的涨跌</th><th>正股</th><th>期权</th><th>合计</th></tr></thead><tbody>${scenarios.map(n=>{const z=payoff(r,r.spot*(1+n/100));return `<tr class="${n===r.move?"picked":""}"><td>${sign(n,0)}%</td><td>${pnl(z.stock)}</td><td>${pnl(z.options)}</td><td class="${z.total<0?"loss":z.total>0?"gain":""}">${pnl(z.total)}</td></tr>`;}).join("")}</tbody></table></div></section>`;
-}
-export function riskView(r,linked=null){
- return heading("仓位推演","检验同一标的不同股价下，正股和期权分别给账户带来多少盈亏。")+`<div class="balanced-pair risk-pair"><section class="card pad risk-form-card"><div class="card-title"><h2>演算参数</h2>${tag("手动输入","neutral")}</div><p class="form-intro">初始参数为演算示例，使用时可填入自己的报价与数量。</p>${linked?`<div class="linked-thesis"><span>关联假设 <b>${esc(linked.title)}</b></span>${action("unlink-thesis","解除关联","","text-link")}</div>`:""}<form id="risk-form">${riskInputs(r)}<div class="action-row">${action("risk-save","保存参数","save","btn light")}${action("risk-log","记入复盘日志","journal","btn primary")}</div></form><details class="model-notes"><summary>计算口径与来源</summary><p>股票与标准美股期权使用同一标的，领口组合的两腿使用同一到期日。每张按 100 股计算，其余资金为现金。结果按到期内在价值计算，未计手续费、税费、利息、分红、提前行权或到期前的波动率与时间价值。</p><p>期权预算采用净权利金支出。最大亏损按所列持仓计算，剩余现金计入账户总额。${external(SOURCES.collar,"OIC 领口策略")} · ${external(SOURCES.options,"OIC 看涨期权")}</p></details></section><div id="risk-output">${riskResult(r)}</div></div>`;
+export function riskView(risk,linked=null,example=false){
+ return heading("仓位推演","比较到期损益、盈亏平衡价和最大亏损，检验你的价格判断。")+`<div class="balanced-pair risk-pair">
+   <section class="card pad risk-form-card"><div class="card-title"><h2>演算参数</h2>${tag("手动输入","neutral")}</div>
+     <p class="form-intro">初始报价仅供演算。买入腿可参考卖价，卖出腿可参考买价，实际成交价可能不同。</p>
+     ${example?`<div class="linked-thesis"><span>书中示例 · 可修改参数</span>${action("risk-restore","返回原参数","","text-link")}</div>`:""}
+     ${linked?`<div class="linked-thesis"><span>关联假设 <b>${esc(linked.title)}</b></span>${action("unlink-thesis","解除关联","","text-link")}</div>`:""}
+     <form id="risk-form">${riskInputs(risk)}<div class="action-row">${action("risk-save","保存参数","save","btn light")}${action("risk-log","记入复盘日志","journal","btn primary")}</div></form>
+     <details class="model-notes"><summary>计算口径与来源</summary>
+       <p>参考《期权投资策略》第 2、3、7、17、18、22 章。示例沿用书中报价与一组持仓，账户与预算为平台假设。两腿同标的、同到期日，每张 100 股。纯期权组合不计正股。</p>
+       <p>以参考股价作为建仓成本，按到期内在价值结算。期权预算按净权利金支出计算。到期损益按非负股价全区间推算，图中仅展示部分区间。</p>
+       <p>未计手续费、税费、利息、分红、提前行权、交割资金需求及到期前的时间价值和波动率变化。</p>
+     </details>
+   </section><div id="risk-output">${riskResult(risk)}</div></div>`;
 }
 

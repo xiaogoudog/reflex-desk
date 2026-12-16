@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url";
 import { dirname, resolve } from "node:path";
 
 const here = dirname(fileURLToPath(import.meta.url));
-const CLI_PATH = resolve(here, "../build/reflex_core_cli");
+const CLI_PATH = resolve(here, "../build/reflex_core_cli" + (process.platform === "win32" ? ".exe" : ""));
 
 export function hasNativeCore() {
   return existsSync(CLI_PATH);
@@ -66,6 +66,9 @@ export function nativeEvaluateRisk(risk, endPrice) {
     String(risk.putPremium),
     String(endPrice),
   ];
+  if (risk.type === "bullCall" || risk.type === "bearPut") {
+    args.push(String(risk.shortK), String(risk.shortPremium));
+  }
   return JSON.parse(runNative(args));
 }
 
