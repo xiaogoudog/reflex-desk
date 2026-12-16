@@ -601,7 +601,7 @@ static bool extract_quarter_md(const char *summary, char md_out[6]) {
         size_t wlen = 0;
         while (isalpha((unsigned char)scan[off + wlen])) wlen++;
         int m = month_name_to_num(scan + off, wlen);
-        if (m > 0) {
+        if (m >= 1 && m <= 12) {
             const char *after = scan + off + wlen;
             while (*after == ' ' || *after == '.') after++;
             if (isdigit((unsigned char)*after)) {
