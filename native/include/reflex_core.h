@@ -238,7 +238,13 @@ typedef enum {
     REFLEX_STRAT_STOCK = 0,
     REFLEX_STRAT_CALL = 1,
     REFLEX_STRAT_PUT = 2,
-    REFLEX_STRAT_COLLAR = 3
+    REFLEX_STRAT_COLLAR = 3,
+    REFLEX_STRAT_COVERED_CALL,
+    REFLEX_STRAT_BULL_CALL,
+    REFLEX_STRAT_BEAR_PUT,
+    REFLEX_STRAT_STRADDLE,
+    REFLEX_STRAT_STRANGLE,
+    REFLEX_STRAT_COUNT
 } reflex_strategy_t;
 
 typedef struct {
@@ -254,6 +260,8 @@ typedef struct {
     double put_k;
     double put_premium;
     double move;
+    double short_k;
+    double short_premium;
 } reflex_risk_t;
 
 typedef struct {
@@ -271,6 +279,9 @@ typedef struct {
     double max_loss;
     bool equity_over;
     bool options_over;
+    double max_profit;
+    size_t break_even_count;
+    double break_evens[2][2];
 } reflex_risk_stats_t;
 
 const char *reflex_risk_validate(const reflex_risk_t *r);
