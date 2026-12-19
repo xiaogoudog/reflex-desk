@@ -1,7 +1,7 @@
 import {createServer} from 'node:http'
 import {randomBytes, createHash} from 'node:crypto'
 
-export function gateway(oidc, config, origin, tenant, upstream='http://127.0.0.1:8080') {
+export function gateway(oidc, config, origin, tenant, upstream='http://127.0.0.1:8080',requestUpstream=fetch) {
   const sessions = new Map()
   const callback = origin + '/auth/callback'
   const timer = setInterval(() => {
@@ -61,7 +61,7 @@ export function gateway(oidc, config, origin, tenant, upstream='http://127.0.0.1
       if (pages[path]) return redirect(tenant+'/account/'+pages[path]+'?redirect='+encodeURIComponent(origin+'/'))
       const headers={}
       if (req.headers['content-type']) headers['content-type']=req.headers['content-type']
-      const response=await fetch(upstream+path+url.search,{
+      const response=await requestUpstream(upstream+path+url.search,{
         method:req.method,headers,redirect:'error',signal:AbortSignal.timeout(120000),
         ...(req.method==='POST'?{body:req,duplex:'half'}:{})
       })

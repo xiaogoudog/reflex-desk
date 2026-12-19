@@ -2,7 +2,8 @@
   "private": true,
   "scripts": {
     "start": "node start.mjs",
-    "test": "node --test test.mjs"
+    "test": "node --test test.mjs dev.test.mjs",
+    "dev": "node dev.mjs"
   },
   "dependencies": {
     "openid-client": "^6.8.1"

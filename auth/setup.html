@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>登录测试 · 反身性研究台</title>
+<style>
+*{box-sizing:border-box}body{background:#f5f6f1;color:#19382e;font:16px/1.7 system-ui,sans-serif;margin:0}main{max-width:760px;margin:6vh auto;padding:24px}header,section{border-bottom:1px solid #cfdad1;padding-bottom:20px}small{color:#406556;letter-spacing:.1em}h1{font-size:32px;margin:.4em 0}h2{font-size:19px;margin:24px 0 8px}p{margin:.6em 0}a{color:#125b49}dl{background:white;border:1px solid #d8e2da;border-radius:10px;padding:16px 20px}dt{font-weight:600}dd{margin:0 0 10px;overflow-wrap:anywhere}dd:last-child{margin:0}code{font-size:15px}a.action{display:inline-block;color:white;text-decoration:none;background:#174637;border-radius:7px;padding:9px 18px;margin:10px 0}
+</style>
+<main>
+<header><small>REFLEX DESK　/　本机测试</small><h1>连接 Logto 开发租户</h1>
+<p>尚未配置应用凭据。登录后可测试账号功能，研究数据服务在本机测试时关闭。</p>
+<a class="action" href="https://cloud.logto.io/" target="_blank" rel="noopener noreferrer">打开 Logto 控制台</a></header>
+<section><h2>1　创建 Traditional Web 应用</h2>
+<p>在开发租户中创建「反身性研究台 · 测试」，保存以下两个回调地址。</p>
+<dl><dt>登录回调 URI</dt><dd><code>http://localhost:8081/auth/callback</code></dd>
+<dt>退出后回调 URI</dt><dd><code>http://localhost:8081/</code></dd></dl>
+<p>将应用的 Endpoint、App ID 和 App Secret 分别填入本机 <code>auth/.env.local</code> 中的 <code>LOGTO_ENDPOINT</code>、<code>LOGTO_ID</code>、<code>LOGTO_SECRET</code>。保存后刷新本页。请勿将密钥发到聊天或提交到 GitHub。</p></section>
+<section><h2>2　开启验证码注册和登录</h2>
+<p>在连接器中先启用 <a href="https://docs.logto.io/connectors/email-connectors/built-in-email-service">Logto 内置邮件</a>，再在登录体验里启用邮箱验证码。手机号登录还需配置短信连接器，例如 <a href="https://docs.logto.io/integrations/aliyun-sms">阿里云短信</a>。测试时只向已授权的号码发送。</p></section>
+<h2>3　绑定微信</h2>
+<p>在<a href="https://open.weixin.qq.com/">微信开放平台</a>申请网站应用。授权回调域填写 Logto 的域名，不含协议或路径。通过审核后在 Logto 配置 <a href="https://docs.logto.io/integrations/wechat-web">WeChat Web</a>，开启账号中心和社交账号编辑权限。用已注册的邮箱或手机号登录后，选择「我的账号 → 微信绑定与安全」。</p>
+</main></html>
