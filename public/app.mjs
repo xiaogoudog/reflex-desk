@@ -9,7 +9,8 @@ import {monitorView,archiveStart,archiveFilter,loadOlder,refreshMonitor,toggleWa
 import {companyFeed} from "./catalog.mjs";
 let incomingEvidence=null,savingRisk=false;
 const $=id=>document.getElementById(id);
-const storeKey="reflex-desk.records.v1";
+const account=document.body?.dataset?.account;
+const storeKey="reflex-desk.records.v1"+(account ? "."+account : "");
 let disk=true,initialWarning="",state=makeState(),pendingImport=null,editSnapshot="",chartObserver=null,toastTimer;
 function readDisk(){
   const raw=localStorage.getItem(storeKey);
